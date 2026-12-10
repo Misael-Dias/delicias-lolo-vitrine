@@ -23,7 +23,7 @@ async function CarregarVitrine() {
   const { data: produtosData, error: erroProdutos } = await supabase
     .from("produtos")
     .select(
-      "id, negocio_id, categoria, nome, descricao, opcoes_personalizacao, exige_personalizacao, imagem_url, disponivel, ordem_exibicao, produto_variacoes(id, produto_id, nome, preco, unidades_por_item, disponivel, ordem_exibicao)",
+      "id, negocio_id, categoria, nome, descricao, opcoes_personalizacao, grupos_personalizacao, exige_personalizacao, imagem_url, disponivel, ordem_exibicao, produto_variacoes(id, produto_id, nome, preco, unidades_por_item, disponivel, ordem_exibicao)",
     )
     .eq("negocio_id", negocio.id)
     .eq("disponivel", true)
@@ -39,6 +39,9 @@ async function CarregarVitrine() {
   const produtos: Produto[] = ((produtosData ?? []) as Produto[]).map(
     (produto) => ({
       ...produto,
+      grupos_personalizacao: Array.isArray(produto.grupos_personalizacao)
+        ? produto.grupos_personalizacao
+        : [],
       produto_variacoes: [...(produto.produto_variacoes ?? [])].sort(
         (a, b) => a.ordem_exibicao - b.ordem_exibicao || a.preco - b.preco,
       ),

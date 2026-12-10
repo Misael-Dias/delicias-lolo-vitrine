@@ -362,11 +362,19 @@ export async function registrarPedidoVitrine(
     quantidade: item.quantidade,
     produto_nome_snapshot: item.produto.nome,
     variacao_nome_snapshot: item.variacao.nome,
-    opcao_escolhida: item.detalhesPersonalizacao
-      ? item.detalhesPersonalizacao
-          .map(({ opcao, quantidade }) => `${opcao}: ${quantidade}`)
-          .join(", ")
-      : item.opcaoEscolhida,
+    opcao_escolhida: item.detalhesPersonalizacao?.some(
+      (detalhe) => "grupo" in detalhe,
+    )
+      ? item.opcaoEscolhida
+      : item.detalhesPersonalizacao?.length
+        ? item.detalhesPersonalizacao
+            .map((detalhe) =>
+              "quantidade" in detalhe
+                ? `${detalhe.opcao}: ${detalhe.quantidade}`
+                : `${detalhe.grupo}: ${detalhe.opcao}`,
+            )
+            .join(", ")
+        : item.opcaoEscolhida,
     detalhes_personalizacao: item.detalhesPersonalizacao ?? [],
     preco_unitario: item.precoUnitario,
   }));

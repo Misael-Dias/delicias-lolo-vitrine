@@ -5,8 +5,22 @@ import { useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
 import { Minus, Plus, ShoppingBag } from "lucide-react";
 import { useSacola } from "@/context/SacolaContext";
-import type { Produto } from "@/types/vitrine";
+import type {
+  DetalhePersonalizacao,
+  GrupoPersonalizacao,
+  Produto,
+} from "@/types/vitrine";
 import ModalRateioRecheios from "@/components/ModalRateioRecheios";
+
+function nomeGrupoPersonalizacao(grupo: GrupoPersonalizacao) {
+  const titulo = grupo.titulo
+    .trim()
+    .replace(/^escolha\s+(?:(?:a|o|as|os)\s+)?/i, "");
+
+  return titulo
+    ? `${titulo.charAt(0).toLocaleUpperCase("pt-BR")}${titulo.slice(1)}`
+    : grupo.titulo;
+}
 
 const formatarPreco = (valor: number) =>
   new Intl.NumberFormat("pt-BR", {
@@ -27,22 +41,32 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
   const [variacaoId, setVariacaoId] = useState(variacoes[0]?.id ?? "");
   const [quantidade, setQuantidade] = useState(1);
   const [opcaoEscolhida, setOpcaoEscolhida] = useState("");
-  const [detalhesPersonalizacao, setDetalhesPersonalizacao] = useState<
-    Array<{ opcao: string; quantidade: number }> | null
-  >(null);
+  const [detalhesPersonalizacao, setDetalhesPersonalizacao] =
+    useState<DetalhePersonalizacao[] | null>(null);
+  const [opcoesGruposSelecionadas, setOpcoesGruposSelecionadas] = useState<
+    Record<string, string>
+  >({});
   const [modalAberto, setModalAberto] = useState(false);
   const variacaoSelecionada =
     variacoes.find((variacao) => variacao.id === variacaoId) ?? variacoes[0];
   const opcoes = produto.opcoes_personalizacao ?? [];
+  const gruposPersonalizacao = produto.grupos_personalizacao ?? [];
   const permiteRateio =
+    gruposPersonalizacao.length === 0 &&
     variacaoSelecionada !== undefined &&
     variacaoSelecionada.unidades_por_item >= 20 &&
     opcoes.length > 0;
   const precisaEscolher =
-    produto.exige_personalizacao &&
-    opcoes.length > 0 &&
-    !opcaoEscolhida &&
-    !detalhesPersonalizacao;
+    gruposPersonalizacao.length > 0
+      ? gruposPersonalizacao.some(
+          (grupo, indice) =>
+            grupo.obrigatorio !== false &&
+            !opcoesGruposSelecionadas[String(indice)],
+        )
+      : produto.exige_personalizacao &&
+        opcoes.length > 0 &&
+        !opcaoEscolhida &&
+        !detalhesPersonalizacao;
 
   function selecionarVariacao(event: ChangeEvent<HTMLSelectElement>) {
     setVariacaoId(event.target.value);
@@ -57,12 +81,30 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
     setModalAberto(false);
   }
 
+  function detalhesDosGruposSelecionados() {
+    return gruposPersonalizacao.flatMap((grupo, indice) => {
+      const opcao = opcoesGruposSelecionadas[String(indice)];
+      return opcao
+        ? [{ grupo: nomeGrupoPersonalizacao(grupo), opcao }]
+        : [];
+    });
+  }
+
   function adicionar() {
     if (!variacaoSelecionada || precisaEscolher) return;
 
-    const opcao = detalhesPersonalizacao
-      ? `rateio:${JSON.stringify(detalhesPersonalizacao)}`
-      : opcaoEscolhida || "sem-personalizacao";
+    const detalhesGrupos =
+      gruposPersonalizacao.length > 0
+        ? detalhesDosGruposSelecionados()
+        : null;
+    const textoGrupos = detalhesGrupos
+      ?.map(({ grupo, opcao }) => `${grupo}: ${opcao}`)
+      .join(" | ");
+    const opcao = detalhesGrupos
+      ? `grupos:${JSON.stringify(detalhesGrupos)}`
+      : detalhesPersonalizacao
+        ? `rateio:${JSON.stringify(detalhesPersonalizacao)}`
+        : opcaoEscolhida || "sem-personalizacao";
     const idLocal = [
       produto.id,
       variacaoSelecionada.id,
@@ -74,8 +116,13 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
       produto,
       variacao: variacaoSelecionada,
       quantidade,
-      opcaoEscolhida: detalhesPersonalizacao ? null : opcaoEscolhida || null,
-      detalhesPersonalizacao,
+      opcaoEscolhida: detalhesGrupos
+        ? textoGrupos || null
+        : detalhesPersonalizacao
+          ? null
+          : opcaoEscolhida || null,
+      detalhesPersonalizacao:
+        detalhesGrupos ?? detalhesPersonalizacao,
       precoUnitario: variacaoSelecionada.preco,
     });
     setQuantidade(1);
@@ -138,7 +185,51 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
           </p>
         )}
 
-        {opcoes.length > 0 && variacaoSelecionada && (
+        {gruposPersonalizacao.length > 0 && variacaoSelecionada && (
+          <div className="mt-4 space-y-4">
+            {gruposPersonalizacao.map((grupo, indice) => {
+              const chaveGrupo = String(indice);
+              const opcaoSelecionada = opcoesGruposSelecionadas[chaveGrupo];
+              return (
+                <fieldset key={`${grupo.titulo}-${indice}`}>
+                  <legend className="mb-2 text-xs font-semibold text-[#765D50]">
+                    {grupo.titulo}
+                    {grupo.obrigatorio !== false ? " (obrigatório)" : ""}
+                  </legend>
+                  <div className="flex flex-wrap gap-2">
+                    {grupo.opcoes.map((opcao) => {
+                      const selecionada = opcaoSelecionada === opcao;
+                      return (
+                        <button
+                          key={opcao}
+                          type="button"
+                          aria-pressed={selecionada}
+                          onClick={() =>
+                            setOpcoesGruposSelecionadas((atuais) => ({
+                              ...atuais,
+                              [chaveGrupo]: opcao,
+                            }))
+                          }
+                          className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                            selecionada
+                              ? "border-[#5C2D16] bg-[#5C2D16] text-white"
+                              : "border-[#E9DED0] text-[#5C2D16] hover:border-[#B87A3D]"
+                          }`}
+                        >
+                          {opcao}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              );
+            })}
+          </div>
+        )}
+
+        {gruposPersonalizacao.length === 0 &&
+          opcoes.length > 0 &&
+          variacaoSelecionada && (
           <div className="mt-4 space-y-3">
             <div>
               <p className="mb-2 text-xs font-semibold text-[#765D50]">
@@ -168,7 +259,7 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
                   );
                 })}
               </div>
-            </div>
+              </div>
 
             {permiteRateio && (
               <div>
@@ -182,9 +273,10 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
                 {detalhesPersonalizacao && (
                   <p className="mt-2 text-xs text-[#765D50]">
                     {detalhesPersonalizacao
-                      .map(
-                        ({ opcao, quantidade: unidades }) =>
-                          `${opcao}: ${unidades}`,
+                      .map((detalhe) =>
+                        "quantidade" in detalhe
+                          ? `${detalhe.opcao}: ${detalhe.quantidade}`
+                          : `${detalhe.grupo}: ${detalhe.opcao}`,
                       )
                       .join(" · ")}
                   </p>

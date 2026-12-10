@@ -36,6 +36,10 @@ export default function VitrineCatalogo({
         produto.descricao ?? "",
         produto.categoria,
         ...produto.opcoes_personalizacao,
+        ...(produto.grupos_personalizacao ?? []).flatMap((grupo) => [
+          grupo.titulo,
+          ...grupo.opcoes,
+        ]),
       ]
         .join(" ")
         .toLocaleLowerCase("pt-BR");

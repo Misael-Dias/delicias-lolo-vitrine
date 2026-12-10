@@ -555,7 +555,29 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
                 className="flex justify-between gap-3 text-sm"
               >
                 <span className="text-[#765D50]">
-                  {item.quantidade} × {item.produto.nome} ({item.variacao.nome})
+                  <span className="block">
+                    {item.quantidade} × {item.produto.nome} ({item.variacao.nome})
+                  </span>
+                  {item.opcaoEscolhida && (
+                    <span className="mt-0.5 block text-xs text-[#8A766A]">
+                      {item.opcaoEscolhida}
+                    </span>
+                  )}
+                  {item.detalhesPersonalizacao &&
+                    item.detalhesPersonalizacao.length > 0 &&
+                    !item.detalhesPersonalizacao.some(
+                      (detalhe) => "grupo" in detalhe,
+                    ) && (
+                      <span className="mt-0.5 block text-xs text-[#8A766A]">
+                        {item.detalhesPersonalizacao
+                          .map((detalhe) =>
+                            "quantidade" in detalhe
+                              ? `${detalhe.opcao}: ${detalhe.quantidade} un.`
+                              : `${detalhe.grupo}: ${detalhe.opcao}`,
+                          )
+                          .join(" · ")}
+                      </span>
+                    )}
                 </span>
                 <span className="shrink-0 font-semibold">
                   {formatarPreco(item.quantidade * item.precoUnitario)}

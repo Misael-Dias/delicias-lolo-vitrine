@@ -107,25 +107,36 @@ export default function SacolaDrawer() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="font-semibold">{item.produto.nome}</h3>
+                      {item.detalhesPersonalizacao?.some(
+                        (detalhe) => "grupo" in detalhe,
+                      ) && item.opcaoEscolhida && (
+                        <p className="mt-1 text-xs leading-relaxed text-[#8A766A]">
+                          {item.opcaoEscolhida}
+                        </p>
+                      )}
                       <p className="mt-0.5 text-sm text-[#765D50]">
                         {item.variacao.nome}
                       </p>
-                      {item.detalhesPersonalizacao ? (
-                        <p className="mt-1 text-xs leading-relaxed text-[#8A766A]">
-                          {item.detalhesPersonalizacao
-                            .map(
-                              ({ opcao, quantidade }) =>
-                                `${opcao}: ${quantidade} un.`,
-                            )
-                            .join(" · ")}
-                        </p>
-                      ) : (
-                        item.opcaoEscolhida && (
-                          <p className="mt-1 text-xs text-[#8A766A]">
-                            Sabor: {item.opcaoEscolhida}
+                      {!item.detalhesPersonalizacao?.some(
+                        (detalhe) => "grupo" in detalhe,
+                      ) &&
+                        (item.detalhesPersonalizacao?.length ? (
+                          <p className="mt-1 text-xs leading-relaxed text-[#8A766A]">
+                            {item.detalhesPersonalizacao
+                              .map((detalhe) =>
+                                "quantidade" in detalhe
+                                  ? `${detalhe.opcao}: ${detalhe.quantidade} un.`
+                                  : `${detalhe.grupo}: ${detalhe.opcao}`,
+                              )
+                              .join(" · ")}
                           </p>
-                        )
-                      )}
+                        ) : (
+                          item.opcaoEscolhida && (
+                            <p className="mt-1 text-xs text-[#8A766A]">
+                              Sabor: {item.opcaoEscolhida}
+                            </p>
+                          )
+                        ))}
                     </div>
                     <p className="shrink-0 text-sm font-bold text-[#5C2D16]">
                       {formatarPreco(item.precoUnitario * item.quantidade)}

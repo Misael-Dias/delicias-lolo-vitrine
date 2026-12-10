@@ -46,8 +46,23 @@ function isProdutoVariacao(value: unknown): value is ProdutoVariacao {
 }
 
 function isProduto(value: unknown): value is Produto {
+  if (!isRecord(value)) return false;
+
+  const gruposPersonalizacaoValidos =
+    value.grupos_personalizacao === undefined ||
+    (Array.isArray(value.grupos_personalizacao) &&
+      value.grupos_personalizacao.every(
+        (grupo: unknown) =>
+          isRecord(grupo) &&
+          typeof grupo.titulo === "string" &&
+          (grupo.obrigatorio === undefined ||
+            typeof grupo.obrigatorio === "boolean") &&
+          Array.isArray(grupo.opcoes) &&
+          grupo.opcoes.every((opcao: unknown) => typeof opcao === "string"),
+      ));
+
   return (
-    isRecord(value) &&
+    gruposPersonalizacaoValidos &&
     typeof value.id === "string" &&
     typeof value.negocio_id === "string" &&
     typeof value.categoria === "string" &&
@@ -76,7 +91,8 @@ function isItemSacola(value: unknown): value is ItemSacola {
         (detalhe: unknown) =>
           isRecord(detalhe) &&
           typeof detalhe.opcao === "string" &&
-          typeof detalhe.quantidade === "number",
+          (typeof detalhe.grupo === "string" ||
+            typeof detalhe.quantidade === "number"),
       ));
 
   return (

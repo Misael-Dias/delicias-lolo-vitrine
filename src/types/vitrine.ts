@@ -20,6 +20,16 @@ export interface ProdutoVariacao {
   ordem_exibicao: number;
 }
 
+export interface GrupoPersonalizacao {
+  titulo: string;
+  obrigatorio?: boolean;
+  opcoes: string[];
+}
+
+export type DetalhePersonalizacao =
+  | { grupo: string; opcao: string }
+  | { opcao: string; quantidade: number };
+
 export interface Produto {
   id: string;
   negocio_id: string;
@@ -27,6 +37,7 @@ export interface Produto {
   nome: string;
   descricao: string | null;
   opcoes_personalizacao: string[];
+  grupos_personalizacao?: GrupoPersonalizacao[];
   exige_personalizacao: boolean;
   imagem_url: string | null;
   disponivel: boolean;
@@ -40,6 +51,6 @@ export interface ItemSacola {
   variacao: ProdutoVariacao;
   quantidade: number;
   opcaoEscolhida: string | null;
-  detalhesPersonalizacao: Array<{ opcao: string; quantidade: number }> | null;
+  detalhesPersonalizacao: DetalhePersonalizacao[] | null;
   precoUnitario: number;
 }

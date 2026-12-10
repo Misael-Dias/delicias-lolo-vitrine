@@ -17,7 +17,12 @@ interface ItemPedidoAcompanhamento {
   quantidade: number;
   preco_unitario: number;
   opcao_escolhida: string | null;
-  detalhes_personalizacao: Array<{ opcao: string; quantidade: number }> | null;
+  detalhes_personalizacao:
+    | Array<
+        | { grupo: string; opcao: string }
+        | { opcao: string; quantidade: number }
+      >
+    | null;
 }
 
 interface PagamentoPedidoAcompanhamento {
@@ -445,11 +450,16 @@ export default function PedidoAcompanhamentoCard({
                       Opção: {item.opcao_escolhida}
                     </p>
                   )}
-                  {item.detalhes_personalizacao?.length ? (
+                  {item.detalhes_personalizacao?.length &&
+                  !item.detalhes_personalizacao.some(
+                    (detalhe) => "grupo" in detalhe,
+                  ) ? (
                     <ul className="mt-1 space-y-0.5 text-xs text-[#765D50]">
                       {item.detalhes_personalizacao.map((detalhe, detalheIndice) => (
                         <li key={`${detalhe.opcao}-${detalheIndice}`}>
-                          {detalhe.opcao}: {detalhe.quantidade}
+                          {"grupo" in detalhe
+                            ? `${detalhe.grupo}: ${detalhe.opcao}`
+                            : `${detalhe.opcao}: ${detalhe.quantidade}`}
                         </li>
                       ))}
                     </ul>
