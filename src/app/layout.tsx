@@ -3,9 +3,14 @@ import "./globals.css";
 import { SacolaProvider } from "@/context/SacolaContext";
 import NavegacaoInferior from "@/components/NavegacaoInferior";
 
+const description =
+  "Bolos, pães e sabores artesanais feitos com carinho para deixar seu dia mais especial";
+
 export const metadata: Metadata = {
   title: "Delícias da Lolô | Vitrine",
-  description: "Doces feitos com carinho para deixar seu dia mais gostoso.",
+  description,
+  openGraph: { description },
+  twitter: { description },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

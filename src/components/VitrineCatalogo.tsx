@@ -65,7 +65,7 @@ export default function VitrineCatalogo({
             type="search"
             value={busca}
             onChange={(event) => setBusca(event.target.value)}
-            placeholder="Buscar um doce..."
+            placeholder="Buscar um produto..."
             className="w-full bg-transparent text-sm outline-none placeholder:text-[#AA9A8F]"
           />
         </label>
