@@ -14,12 +14,15 @@ import { useSacola } from "@/context/SacolaContext";
 import {
   normalizarTelefone,
   registrarPedidoVitrine,
-  type FormaPagamentoVitrine,
-  type MetodoPagamentoVitrine,
   type PedidoRegistrado,
 } from "@/lib/pedidos";
 import { supabase } from "@/lib/supabase";
-import type { Negocio } from "@/types/vitrine";
+import type {
+  MetodoPagamentoSaldo,
+  ModalidadeRecebimento,
+  Negocio,
+  PercentualSinal,
+} from "@/types/vitrine";
 
 interface DadosFormulario {
   nome: string;
@@ -64,8 +67,57 @@ function parseValor(valor: string) {
   return Number.isFinite(numero) ? numero : 0;
 }
 
+function validarDataEntrega(negocio: Negocio, data: string) {
+  const amanha = dataAmanhaSaoPaulo();
+  if (!data || data < amanha) {
+    return "Escolha uma data com pelo menos 1 dia de antecedência.";
+  }
+
+  const diaSemana = new Date(`${data}T00:00:00Z`).getUTCDay();
+  if (
+    diaSemana === 0 ||
+    (negocio.dias_semana_bloqueados ?? []).includes(diaSemana)
+  ) {
+    return "Esta data não está disponível para agendamento.";
+  }
+
+  const bloqueio = (negocio.datas_bloqueadas ?? []).find(
+    (intervalo) =>
+      data >= intervalo.inicio.slice(0, 10) &&
+      data <= intervalo.fim.slice(0, 10),
+  );
+  if (bloqueio) {
+    return bloqueio.motivo
+      ? `Agenda indisponível: ${bloqueio.motivo}.`
+      : "Esta data não está disponível para agendamento.";
+  }
+
+  return "";
+}
+
+function validarAgendamento(negocio: Negocio, data: string, horario: string) {
+  const erroData = validarDataEntrega(negocio, data);
+  if (erroData) return erroData;
+
+  const amanha = dataAmanhaSaoPaulo();
+  if (data === amanha && horario < "14:00") {
+    return "Para o dia seguinte, escolha um horário a partir das 14h.";
+  }
+
+  return "";
+}
+
 export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
   const { itens, totalItens, valorTotal, limparSacola } = useSacola();
+  const taxaEntrega = negocio.taxa_entrega_padrao ?? 0;
+  const amanha = dataAmanhaSaoPaulo();
+  const dataInicial = validarDataEntrega(negocio, amanha) ? "" : amanha;
+  const [modalidade, setModalidade] =
+    useState<ModalidadeRecebimento>("Entrega");
+  const [percentualSinal, setPercentualSinal] =
+    useState<PercentualSinal>(50);
+  const [metodoPagamentoSaldo, setMetodoPagamentoSaldo] =
+    useState<MetodoPagamentoSaldo>("Pix");
   const [dados, setDados] = useState<DadosFormulario>(() => ({
     nome: "",
     telefone: "",
@@ -74,21 +126,29 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
     bairro: "",
     cidade: "Vila Velha",
     complemento: "",
-    dataEntrega: dataAmanhaSaoPaulo(),
+    dataEntrega: dataInicial,
     horarioEntrega: "14:30",
     observacoes: "",
   }));
-  const [formaPagamento, setFormaPagamento] =
-    useState<FormaPagamentoVitrine>("Pagar no app");
-  const [metodoPagamento, setMetodoPagamento] =
-    useState<MetodoPagamentoVitrine>("Pix");
   const [precisaTroco, setPrecisaTroco] = useState(false);
   const [trocoPara, setTrocoPara] = useState("");
+  const [avisoAgenda, setAvisoAgenda] = useState(() =>
+    validarAgendamento(negocio, dataInicial, "14:30"),
+  );
   const [mensagemCliente, setMensagemCliente] = useState("");
   const [buscandoCliente, setBuscandoCliente] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [pedido, setPedido] = useState<PedidoRegistrado | null>(null);
+  const totalPedidoAtual =
+    valorTotal + (modalidade === "Entrega" ? taxaEntrega : 0);
+  const valorSinalAtual =
+    percentualSinal === 50
+      ? Number((totalPedidoAtual * 0.5).toFixed(2))
+      : totalPedidoAtual;
+  const valorSaldoAtual = Number(
+    (totalPedidoAtual - valorSinalAtual).toFixed(2),
+  );
 
   function atualizar<K extends keyof DadosFormulario>(
     campo: K,
@@ -139,12 +199,6 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
     }
   }
 
-  function selecionarFormaPagamento(forma: FormaPagamentoVitrine) {
-    setFormaPagamento(forma);
-    setMetodoPagamento(forma === "Pagar no app" ? "Pix" : "Pix na entrega");
-    setErro("");
-  }
-
   async function finalizarPedido(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (itens.length === 0) {
@@ -152,19 +206,128 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
       return;
     }
 
-    const valorTroco = precisaTroco ? parseValor(trocoPara) : null;
+    const erroAgendamento = validarAgendamento(
+      negocio,
+      dados.dataEntrega,
+      dados.horarioEntrega,
+    );
+    if (erroAgendamento) {
+      setAvisoAgenda(erroAgendamento);
+      setErro(erroAgendamento);
+      return;
+    }
+
     if (
-      metodoPagamento === "Dinheiro na entrega" &&
-      precisaTroco &&
-      (valorTroco === null || valorTroco < valorTotal)
+      modalidade === "Entrega" &&
+      (!dados.rua.trim() ||
+        !dados.numero.trim() ||
+        !dados.bairro.trim() ||
+        !dados.cidade.trim())
     ) {
-      setErro("Informe um valor para troco igual ou maior que o total do pedido.");
+      setErro("Preencha o endereço completo para receber o pedido.");
+      return;
+    }
+
+    const trocoAtivo =
+      modalidade === "Retirada" &&
+      percentualSinal === 50 &&
+      metodoPagamentoSaldo === "Dinheiro na retirada" &&
+      precisaTroco;
+    const valorTroco = trocoAtivo ? parseValor(trocoPara) : null;
+    if (
+      trocoAtivo &&
+      (valorTroco === null || valorTroco < valorSaldoAtual)
+    ) {
+      setErro("Informe um valor para troco igual ou maior que o saldo.");
       return;
     }
 
     setEnviando(true);
     setErro("");
     try {
+      const limites = negocio.limites_diarios_categoria ?? {};
+      if (
+        Object.values(limites).some(
+          (limite) => !Number.isFinite(limite) || limite < 0,
+        )
+      ) {
+        throw new Error("Os limites diários por categoria estão inválidos.");
+      }
+      if (Object.keys(limites).length > 0) {
+        const { data: pedidosNaData, error: erroPedidos } = await supabase
+          .from("pedidos")
+          .select("itens_pedido(quantidade, produto_id)")
+          .eq("negocio_id", negocio.id)
+          .eq("data_entrega_desejada", dados.dataEntrega)
+          .neq("status", "Cancelado");
+        if (erroPedidos) {
+          throw new Error(
+            `Não foi possível verificar a capacidade da agenda: ${erroPedidos.message}`,
+          );
+        }
+
+        const itensAgendados = (pedidosNaData ?? []).flatMap(
+          (pedido: {
+            itens_pedido: { quantidade: number; produto_id: string }[] | null;
+          }) => pedido.itens_pedido ?? [],
+        );
+        const idsProdutos = Array.from(
+          new Set(itensAgendados.map((item) => item.produto_id)),
+        );
+        const quantidadePorCategoria = new Map<string, number>();
+        if (idsProdutos.length > 0) {
+          const { data: produtosAgenda, error: erroProdutosAgenda } =
+            await supabase
+              .from("produtos")
+              .select("id, categoria")
+              .in("id", idsProdutos);
+          if (erroProdutosAgenda) {
+            throw new Error(
+              `Não foi possível verificar as categorias já agendadas: ${erroProdutosAgenda.message}`,
+            );
+          }
+
+          const categoriaPorProduto = new Map<string, string>();
+          for (const produto of produtosAgenda ?? []) {
+            categoriaPorProduto.set(produto.id, produto.categoria);
+          }
+          for (const item of itensAgendados) {
+            const categoria = categoriaPorProduto.get(item.produto_id);
+            if (categoria) {
+              quantidadePorCategoria.set(
+                categoria,
+                (quantidadePorCategoria.get(categoria) ?? 0) +
+                  item.quantidade,
+              );
+            }
+          }
+        }
+
+        const pedidoPorCategoria = new Map<string, number>();
+        for (const item of itens) {
+          pedidoPorCategoria.set(
+            item.produto.categoria,
+            (pedidoPorCategoria.get(item.produto.categoria) ?? 0) +
+              item.quantidade,
+          );
+        }
+        const agendaCheia = Object.entries(limites).some(
+          ([categoria, limite]) => {
+            const pedidoCategoria = pedidoPorCategoria.get(categoria) ?? 0;
+            if (!pedidoCategoria) return false;
+            const reservado = quantidadePorCategoria.get(categoria) ?? 0;
+            return reservado >= limite || reservado + pedidoCategoria > limite;
+          },
+        );
+        if (agendaCheia) {
+          const mensagem =
+            "Agenda cheia para esta data — escolha outro dia";
+          setAvisoAgenda(mensagem);
+          setErro(mensagem);
+          return;
+        }
+      }
+
       const pedidoCriado = await registrarPedidoVitrine({
         negocio,
         cliente: {
@@ -172,12 +335,18 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
           telefone: normalizarTelefone(dados.telefone),
         },
         itens,
-        formaPagamento,
-        metodoPagamento,
+        formaPagamento: "Pagar no app",
+        metodoPagamento: "Pix",
         dataEntregaDesejada: dados.dataEntrega,
         horarioEntregaSugerido: dados.horarioEntrega,
         observacoes: dados.observacoes,
-        precisaTroco,
+        modalidadeRecebimento: modalidade,
+        percentualSinal,
+        metodoPagamentoSaldo:
+          percentualSinal === 50 && modalidade === "Retirada"
+            ? metodoPagamentoSaldo
+            : null,
+        precisaTroco: trocoAtivo,
         trocoPara: valorTroco,
       });
 
@@ -198,7 +367,7 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
 
   if (pedido) {
     return (
-      <main className="min-h-screen px-4 pb-8 pt-7">
+      <main className="min-h-screen px-4 pb-28 pt-7">
         <div className="mb-5 text-center">
           <CheckCircle2
             size={50}
@@ -226,22 +395,35 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
           </p>
         </div>
 
-        {pedido.metodoPagamento === "Pix" && pedido.pixCopiaCola && (
+        {pedido.pixCopiaCola && (
           <div className="mb-5">
             <PixQrCodeBox
               pedidoId={pedido.id}
               payloadPix={pedido.pixCopiaCola}
-              valor={pedido.valorTotal}
+              valor={pedido.valorSinal}
             />
           </div>
         )}
 
-        {pedido.metodoPagamento !== "Pix" && (
-          <div className="mb-5 rounded-2xl bg-white p-4 text-sm text-[#765D50]">
-            Pagamento combinado:{" "}
-            <strong className="text-[#5C2D16]">
-              {pedido.metodoPagamento}
-            </strong>
+        {pedido.percentualSinal === 50 && (
+          <div className="mb-5 rounded-2xl bg-white p-4 text-sm leading-relaxed text-[#765D50]">
+            <p>
+              Saldo restante:{" "}
+              <strong className="text-[#5C2D16]">
+                {formatarPreco(pedido.valorSaldo)}
+              </strong>
+            </p>
+            {pedido.modalidadeRecebimento === "Entrega" ? (
+              <p className="mt-1">
+                Não há pagamento na entrega. O saldo será pago via Pix quando o
+                pedido estiver pronto/aguardando entrega.
+              </p>
+            ) : (
+              <p className="mt-1">
+                O saldo será pago em mãos na retirada (
+                {pedido.metodoPagamentoSaldo}).
+              </p>
+            )}
           </div>
         )}
 
@@ -265,7 +447,7 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
 
   if (totalItens === 0) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
+      <main className="flex min-h-screen flex-col items-center justify-center px-6 pb-28 text-center">
         <ShoppingBag size={42} className="text-[#B87A3D]" aria-hidden="true" />
         <h1 className="mt-4 text-xl font-bold">Sua sacola está vazia</h1>
         <p className="mt-2 text-sm text-[#765D50]">
@@ -282,7 +464,7 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
   }
 
   return (
-    <main className="min-h-screen px-4 pb-8 pt-5">
+    <main className="min-h-screen px-4 pb-28 pt-5">
       <Link
         href="/"
         className="inline-flex items-center gap-2 text-sm font-semibold text-[#765D50] hover:text-[#5C2D16]"
@@ -340,65 +522,104 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
         </section>
 
         <section className="rounded-3xl bg-white p-4 shadow-sm">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold">
-            <MapPin size={18} className="text-[#B87A3D]" aria-hidden="true" />
-            Endereço de entrega
-          </h2>
-          <label className="mt-4 block text-sm font-semibold">
-            Rua / Logradouro*
-            <input
-              required
-              autoComplete="address-line1"
-              value={dados.rua}
-              onChange={(event) => atualizar("rua", event.target.value)}
-              className={campoClass}
-            />
-          </label>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <label className="block text-sm font-semibold">
-              Número*
-              <input
-                required
-                autoComplete="address-line2"
-                value={dados.numero}
-                onChange={(event) => atualizar("numero", event.target.value)}
-                className={campoClass}
-              />
-            </label>
-            <label className="block text-sm font-semibold">
-              Bairro*
-              <input
-                required
-                autoComplete="address-level3"
-                value={dados.bairro}
-                onChange={(event) => atualizar("bairro", event.target.value)}
-                className={campoClass}
-              />
-            </label>
+          <h2 className="text-lg font-bold">Como deseja receber?</h2>
+          <div className="mt-4 space-y-3">
+            {(["Entrega", "Retirada"] as const).map((opcao) => (
+              <label
+                key={opcao}
+                className="flex cursor-pointer items-start gap-3 rounded-2xl border border-[#E9DED0] p-3.5"
+              >
+                <input
+                  type="radio"
+                  name="modalidadeRecebimento"
+                  checked={modalidade === opcao}
+                  onChange={() => {
+                    setModalidade(opcao);
+                    setErro("");
+                  }}
+                  className="mt-1 accent-[#5C2D16]"
+                />
+                <span>
+                  <span className="block text-sm font-semibold">
+                    {opcao === "Entrega" ? "Entrega" : "Retirada no local"}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-[#8A766A]">
+                    {opcao === "Entrega"
+                      ? `Taxa de entrega: ${formatarPreco(taxaEntrega)}`
+                      : "Sem taxa de entrega."}
+                  </span>
+                </span>
+              </label>
+            ))}
           </div>
-          <label className="mt-3 block text-sm font-semibold">
-            Cidade*
-            <input
-              required
-              autoComplete="address-level2"
-              value={dados.cidade}
-              onChange={(event) => atualizar("cidade", event.target.value)}
-              className={campoClass}
-            />
-          </label>
-          <label className="mt-3 block text-sm font-semibold">
-            Complemento
-            <input
-              autoComplete="address-line2"
-              value={dados.complemento}
-              onChange={(event) =>
-                atualizar("complemento", event.target.value)
-              }
-              className={campoClass}
-              placeholder="Apartamento, bloco, referência..."
-            />
-          </label>
         </section>
+
+        {modalidade === "Entrega" ? (
+          <section className="rounded-3xl bg-white p-4 shadow-sm">
+            <h2 className="inline-flex items-center gap-2 text-lg font-bold">
+              <MapPin size={18} className="text-[#B87A3D]" aria-hidden="true" />
+              Endereço de entrega
+            </h2>
+            <label className="mt-4 block text-sm font-semibold">
+              Rua / Logradouro*
+              <input
+                required
+                autoComplete="address-line1"
+                value={dados.rua}
+                onChange={(event) => atualizar("rua", event.target.value)}
+                className={campoClass}
+              />
+            </label>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <label className="block text-sm font-semibold">
+                Número*
+                <input
+                  required
+                  autoComplete="address-line2"
+                  value={dados.numero}
+                  onChange={(event) => atualizar("numero", event.target.value)}
+                  className={campoClass}
+                />
+              </label>
+              <label className="block text-sm font-semibold">
+                Bairro*
+                <input
+                  required
+                  autoComplete="address-level3"
+                  value={dados.bairro}
+                  onChange={(event) => atualizar("bairro", event.target.value)}
+                  className={campoClass}
+                />
+              </label>
+            </div>
+            <label className="mt-3 block text-sm font-semibold">
+              Cidade*
+              <input
+                required
+                autoComplete="address-level2"
+                value={dados.cidade}
+                onChange={(event) => atualizar("cidade", event.target.value)}
+                className={campoClass}
+              />
+            </label>
+            <label className="mt-3 block text-sm font-semibold">
+              Complemento
+              <input
+                autoComplete="address-line2"
+                value={dados.complemento}
+                onChange={(event) =>
+                  atualizar("complemento", event.target.value)
+                }
+                className={campoClass}
+                placeholder="Apartamento, bloco, referência..."
+              />
+            </label>
+          </section>
+        ) : (
+          <p className="rounded-2xl bg-white p-4 text-sm text-[#765D50]">
+            O endereço não é necessário para retirada no local.
+          </p>
+        )}
 
         <section className="rounded-3xl bg-white p-4 shadow-sm">
           <h2 className="text-lg font-bold">Agendamento</h2>
@@ -410,9 +631,20 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
                 type="date"
                 min={dataAmanhaSaoPaulo()}
                 value={dados.dataEntrega}
-                onChange={(event) =>
-                  atualizar("dataEntrega", event.target.value)
-                }
+                onChange={(event) => {
+                  const data = event.target.value;
+                  const erroData = validarDataEntrega(negocio, data);
+                  atualizar("dataEntrega", erroData ? "" : data);
+                  setAvisoAgenda(
+                    erroData ||
+                      validarAgendamento(
+                        negocio,
+                        data,
+                        dados.horarioEntrega,
+                      ),
+                  );
+                  setErro("");
+                }}
                 className={campoClass}
               />
             </label>
@@ -420,15 +652,30 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
               Horário sugerido*
               <input
                 required
-                value={dados.horarioEntrega}
-                onChange={(event) =>
-                  atualizar("horarioEntrega", event.target.value)
+                type="time"
+                min={
+                  dados.dataEntrega === dataAmanhaSaoPaulo()
+                    ? "14:00"
+                    : undefined
                 }
+                value={dados.horarioEntrega}
+                onChange={(event) => {
+                  const horario = event.target.value;
+                  atualizar("horarioEntrega", horario);
+                  setAvisoAgenda(
+                    validarAgendamento(negocio, dados.dataEntrega, horario),
+                  );
+                  setErro("");
+                }}
                 className={campoClass}
-                placeholder="14:30 ou entre 14h e 16h"
               />
             </label>
           </div>
+          {avisoAgenda && (
+            <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {avisoAgenda}
+            </p>
+          )}
           <label className="mt-3 block text-sm font-semibold">
             Observações
             <textarea
@@ -444,100 +691,107 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
         </section>
 
         <section className="rounded-3xl bg-white p-4 shadow-sm">
-          <h2 className="text-lg font-bold">Forma de pagamento</h2>
+          <h2 className="text-lg font-bold">Pagamento via Pix</h2>
           <div className="mt-4 space-y-3">
-            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-[#E9DED0] p-3.5">
-              <input
-                type="radio"
-                name="formaPagamento"
-                checked={formaPagamento === "Pagar no app"}
-                onChange={() => selecionarFormaPagamento("Pagar no app")}
-                className="mt-1 accent-[#5C2D16]"
-              />
-              <span>
-                <span className="block text-sm font-semibold">
-                  Pagar agora via Pix
+            {([50, 100] as const).map((percentual) => (
+              <label
+                key={percentual}
+                className="flex cursor-pointer items-start gap-3 rounded-2xl border border-[#E9DED0] p-3.5"
+              >
+                <input
+                  type="radio"
+                  name="percentualSinal"
+                  checked={percentualSinal === percentual}
+                  onChange={() => setPercentualSinal(percentual)}
+                  className="mt-1 accent-[#5C2D16]"
+                />
+                <span>
+                  <span className="block text-sm font-semibold">
+                    {percentual === 50
+                      ? "Pagar 50% de sinal agora (Pix)"
+                      : "Pagar 100% agora (Pix)"}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-[#8A766A]">
+                    {formatarPreco(
+                      percentual === 50
+                        ? valorSinalAtual
+                        : totalPedidoAtual,
+                    )}
+                  </span>
                 </span>
-                <span className="mt-0.5 block text-xs text-[#8A766A]">
-                  Você recebe o QR Code ao finalizar.
-                </span>
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-[#E9DED0] p-3.5">
-              <input
-                type="radio"
-                name="formaPagamento"
-                checked={formaPagamento === "Pagar na entrega"}
-                onChange={() => selecionarFormaPagamento("Pagar na entrega")}
-                className="mt-1 accent-[#5C2D16]"
-              />
-              <span>
-                <span className="block text-sm font-semibold">
-                  Pagar na entrega
-                </span>
-                <span className="mt-0.5 block text-xs text-[#8A766A]">
-                  Escolha Pix, cartão ou dinheiro.
-                </span>
-              </span>
-            </label>
+              </label>
+            ))}
           </div>
 
-          {formaPagamento === "Pagar na entrega" && (
-            <div className="mt-4">
-              <label className="block text-sm font-semibold">
-                Como deseja pagar?
-                <select
-                  value={metodoPagamento}
-                  onChange={(event) =>
-                    setMetodoPagamento(
-                      event.target.value as MetodoPagamentoVitrine,
-                    )
-                  }
-                  className={campoClass}
-                >
-                  <option value="Pix na entrega">Pix na entrega</option>
-                  <option value="Cartão">Cartão</option>
-                  <option value="Dinheiro na entrega">
-                    Dinheiro na entrega
-                  </option>
-                </select>
-              </label>
-              {metodoPagamento === "Dinheiro na entrega" && (
-                <div className="mt-3 rounded-2xl bg-[#FBF5E9] p-3.5">
-                  <label className="flex items-center gap-2 text-sm font-medium">
-                    <input
-                      type="checkbox"
-                      checked={precisaTroco}
-                      onChange={(event) => setPrecisaTroco(event.target.checked)}
-                      className="size-4 accent-[#5C2D16]"
-                    />
-                    Preciso de troco
+          {percentualSinal === 50 && (
+            <div className="mt-4 rounded-2xl bg-[#FBF5E9] p-3.5 text-sm leading-relaxed text-[#765D50]">
+              <p>
+                Saldo restante:{" "}
+                <strong className="text-[#5C2D16]">
+                  {formatarPreco(valorSaldoAtual)}
+                </strong>
+              </p>
+              {modalidade === "Entrega" ? (
+                <p className="mt-1">
+                  Não há pagamento na entrega. O saldo será pago via Pix quando
+                  o pedido estiver pronto/aguardando entrega.
+                </p>
+              ) : (
+                <>
+                  <label className="mt-3 block font-semibold text-[#2C1810]">
+                    Como pagar o saldo na retirada?
+                    <select
+                      value={metodoPagamentoSaldo}
+                      onChange={(event) => {
+                        setMetodoPagamentoSaldo(
+                          event.target.value as MetodoPagamentoSaldo,
+                        );
+                        setPrecisaTroco(false);
+                        setTrocoPara("");
+                      }}
+                      className={campoClass}
+                    >
+                      <option value="Pix">Pix</option>
+                      <option value="Dinheiro na retirada">
+                        Dinheiro com troco
+                      </option>
+                      <option value="Cartão">Cartão na maquininha</option>
+                    </select>
                   </label>
-                  {precisaTroco && (
+                  {metodoPagamentoSaldo === "Dinheiro na retirada" && (
                     <div className="mt-3">
-                      <label className="block text-sm font-semibold">
-                        Troco para quanto?
+                      <label className="flex items-center gap-2">
                         <input
-                          required
-                          type="number"
-                          min={valorTotal}
-                          step="0.01"
-                          inputMode="decimal"
-                          value={trocoPara}
-                          onChange={(event) => setTrocoPara(event.target.value)}
-                          className={campoClass}
-                          placeholder="Ex.: 100,00"
+                          type="checkbox"
+                          checked={precisaTroco}
+                          onChange={(event) =>
+                            setPrecisaTroco(event.target.checked)
+                          }
+                          className="size-4 accent-[#5C2D16]"
                         />
+                        Preciso de troco
                       </label>
-                      {parseValor(trocoPara) >= valorTotal && (
-                        <p className="mt-2 text-xs font-medium text-[#5C2D16]">
-                          Seu troco será de{" "}
-                          {formatarPreco(parseValor(trocoPara) - valorTotal)}.
-                        </p>
+                      {precisaTroco && (
+                        <label className="mt-3 block font-semibold text-[#2C1810]">
+                          Troco para quanto?
+                          <input
+                            required
+                            type="number"
+                            min={valorSaldoAtual}
+                            step="0.01"
+                            inputMode="decimal"
+                            value={trocoPara}
+                            onChange={(event) =>
+                              setTrocoPara(event.target.value)
+                            }
+                            className={campoClass}
+                            placeholder="Ex.: 100,00"
+                          />
+                        </label>
                       )}
                     </div>
                   )}
-                </div>
+                </>
               )}
             </div>
           )}
@@ -558,26 +812,21 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
                   <span className="block">
                     {item.quantidade} × {item.produto.nome} ({item.variacao.nome})
                   </span>
-                  {item.opcaoEscolhida && (
+                  {item.detalhesPersonalizacao?.length ? (
+                    <span className="mt-0.5 block text-xs text-[#8A766A]">
+                      {item.detalhesPersonalizacao
+                        .map((detalhe) =>
+                          "quantidade" in detalhe
+                            ? `${detalhe.opcao}: ${detalhe.quantidade} un.`
+                            : `${detalhe.grupo}: ${detalhe.opcao}`,
+                        )
+                        .join(" · ")}
+                    </span>
+                  ) : item.opcaoEscolhida ? (
                     <span className="mt-0.5 block text-xs text-[#8A766A]">
                       {item.opcaoEscolhida}
                     </span>
-                  )}
-                  {item.detalhesPersonalizacao &&
-                    item.detalhesPersonalizacao.length > 0 &&
-                    !item.detalhesPersonalizacao.some(
-                      (detalhe) => "grupo" in detalhe,
-                    ) && (
-                      <span className="mt-0.5 block text-xs text-[#8A766A]">
-                        {item.detalhesPersonalizacao
-                          .map((detalhe) =>
-                            "quantidade" in detalhe
-                              ? `${detalhe.opcao}: ${detalhe.quantidade} un.`
-                              : `${detalhe.grupo}: ${detalhe.opcao}`,
-                          )
-                          .join(" · ")}
-                      </span>
-                    )}
+                  ) : null}
                 </span>
                 <span className="shrink-0 font-semibold">
                   {formatarPreco(item.quantidade * item.precoUnitario)}
@@ -585,9 +834,23 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
               </li>
             ))}
           </ul>
-          <div className="mt-4 flex justify-between border-t border-[#F0E7DB] pt-3 font-bold">
-            <span>Total</span>
-            <span className="text-[#5C2D16]">{formatarPreco(valorTotal)}</span>
+          <div className="mt-4 space-y-1 border-t border-[#F0E7DB] pt-3 text-sm">
+            <div className="flex justify-between text-[#765D50]">
+              <span>Subtotal</span>
+              <span>{formatarPreco(valorTotal)}</span>
+            </div>
+            {modalidade === "Entrega" && (
+              <div className="flex justify-between text-[#765D50]">
+                <span>Taxa de entrega</span>
+                <span>{formatarPreco(taxaEntrega)}</span>
+              </div>
+            )}
+            <div className="flex justify-between pt-1 font-bold">
+              <span>Total</span>
+              <span className="text-[#5C2D16]">
+                {formatarPreco(totalPedidoAtual)}
+              </span>
+            </div>
           </div>
           <p className="mt-1 text-right text-xs text-[#8A766A]">
             {totalItens} {totalItens === 1 ? "item" : "itens"}
@@ -603,9 +866,15 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
           </p>
         )}
 
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-950">
+          Política de Cancelamento: Cancelamentos precisam ser solicitados com
+          pelo menos 1 dia de antecedência. Caso contrário, o valor do sinal
+          (50%) será retido como multa.
+        </p>
+
         <button
           type="submit"
-          disabled={enviando}
+          disabled={enviando || Boolean(avisoAgenda)}
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#5C2D16] px-4 py-4 font-bold text-white shadow-sm transition hover:bg-[#744027] disabled:cursor-wait disabled:opacity-70"
         >
           {enviando && <LoaderCircle size={18} className="animate-spin" />}

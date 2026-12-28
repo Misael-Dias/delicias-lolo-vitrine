@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { Search, Sparkles } from "lucide-react";
 import HeaderMarca from "@/components/HeaderMarca";
 import ProdutoCard from "@/components/ProdutoCard";
-import SacolaDrawer from "@/components/SacolaDrawer";
 import type { Negocio, Produto } from "@/types/vitrine";
 
 export default function VitrineCatalogo({
@@ -48,9 +47,9 @@ export default function VitrineCatalogo({
   }, [busca, categoriaSelecionada, produtos]);
 
   return (
-    <>
+    <main className="pb-28">
       <HeaderMarca negocio={negocio} />
-      <section className="px-4 pb-8 pt-6">
+      <section className="px-4 pt-6">
         <div className="mb-5">
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.16em] text-[#B87A3D]">
             <Sparkles size={14} aria-hidden="true" />
@@ -111,7 +110,6 @@ export default function VitrineCatalogo({
           )}
         </div>
       </section>
-      <SacolaDrawer />
-    </>
+    </main>
   );
 }

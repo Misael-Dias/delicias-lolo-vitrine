@@ -8,7 +8,7 @@ async function CarregarCheckout() {
   const { data, error } = await supabase
     .from("negocios")
     .select(
-      "id, slug, nome, subtitulo, pix_chave, pix_tipo_chave, pix_nome_recebedor, pix_cidade, ativo",
+      "id, slug, nome, subtitulo, banner_url, taxa_entrega_padrao, dias_semana_bloqueados, datas_bloqueadas, limites_diarios_categoria, pix_chave, pix_tipo_chave, pix_nome_recebedor, pix_cidade, ativo",
     )
     .eq("slug", slug)
     .eq("ativo", true)

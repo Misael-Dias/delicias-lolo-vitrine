@@ -49,6 +49,10 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
   const [modalAberto, setModalAberto] = useState(false);
   const variacaoSelecionada =
     variacoes.find((variacao) => variacao.id === variacaoId) ?? variacoes[0];
+  const menorPreco = Math.min(...variacoes.map((variacao) => variacao.preco));
+  const temPrecosDiferentes =
+    variacoes.length > 1 &&
+    variacoes.some((variacao) => variacao.preco !== variacoes[0].preco);
   const opcoes = produto.opcoes_personalizacao ?? [];
   const gruposPersonalizacao = produto.grupos_personalizacao ?? [];
   const permiteRateio =
@@ -145,14 +149,13 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
       <div className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#B87A3D]">
-              {produto.categoria}
-            </p>
-            <h2 className="mt-1 text-lg font-bold leading-snug">{produto.nome}</h2>
+            <h2 className="text-lg font-bold leading-snug">{produto.nome}</h2>
           </div>
           {variacaoSelecionada && (
             <span className="shrink-0 rounded-full bg-[#FBF5E9] px-3 py-1.5 text-sm font-bold text-[#5C2D16]">
-              {formatarPreco(variacaoSelecionada.preco)}
+              {temPrecosDiferentes
+                ? `A partir de ${formatarPreco(menorPreco)}`
+                : formatarPreco(variacaoSelecionada.preco)}
             </span>
           )}
         </div>
@@ -165,7 +168,7 @@ export default function ProdutoCard({ produto }: { produto: Produto }) {
         {variacoes.length > 0 ? (
           <label className="mt-4 block">
             <span className="mb-1.5 block text-xs font-semibold text-[#765D50]">
-              Escolha o pacote
+              Escolha o tamanho
             </span>
             <select
               value={variacaoSelecionada?.id}

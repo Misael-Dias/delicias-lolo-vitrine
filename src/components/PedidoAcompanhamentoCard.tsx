@@ -9,7 +9,12 @@ import {
   type MetodoPagamentoVitrine,
 } from "@/lib/pedidos";
 import { gerarPayloadPix } from "@/lib/pix";
-import type { Negocio } from "@/types/vitrine";
+import type {
+  ModalidadeRecebimento,
+  Negocio,
+  PercentualSinal,
+  StatusPagamentoSaldo,
+} from "@/types/vitrine";
 
 interface ItemPedidoAcompanhamento {
   produto_nome_snapshot: string;
@@ -26,6 +31,8 @@ interface ItemPedidoAcompanhamento {
 }
 
 interface PagamentoPedidoAcompanhamento {
+  parcela_numero?: number;
+  descricao?: string;
   forma_pagamento: string;
   metodo_pagamento: string;
   status: string;
@@ -50,6 +57,12 @@ export interface PedidoAcompanhamento {
   forma_pagamento: FormaPagamentoVitrine;
   metodo_pagamento: MetodoPagamentoVitrine;
   valor_total: number;
+  modalidade_recebimento?: ModalidadeRecebimento | null;
+  valor_taxa_entrega?: number | null;
+  percentual_sinal?: PercentualSinal | null;
+  valor_sinal?: number | null;
+  valor_saldo?: number | null;
+  status_pagamento_saldo?: StatusPagamentoSaldo | null;
   pix_copia_cola: string | null;
   precisa_troco: boolean;
   troco_para: number | null;
@@ -197,15 +210,19 @@ export default function PedidoAcompanhamentoCard({
 
   const statusPagamento =
     pedido.status_pagamento ?? pedido.pedido_pagamentos?.[0]?.status ?? null;
+  const pagamentoSaldo = pedido.pedido_pagamentos?.find(
+    (pagamento) => pagamento.parcela_numero === 2,
+  );
   const seloPagamento = obterSeloPagamento(statusPagamento);
   const etapaAtual = ETAPAS_PEDIDO.indexOf(pedido.status);
   const pedidoCancelado = pedido.status === "Cancelado";
-  const podeAlterarPagamento =
+  const podePagarPedido =
     (pedido.status === "Novo" || pedido.status === "Confirmado") &&
     statusPagamento !== "Pago" &&
     statusPagamento !== "Cancelado";
+  const podeAlterarPagamento = podePagarPedido && !pedido.percentual_sinal;
   const pixPendente =
-    podeAlterarPagamento &&
+    podePagarPedido &&
     pedido.metodo_pagamento === "Pix" &&
     statusPagamento === "Aguardando pagamento";
 
@@ -222,7 +239,7 @@ export default function PedidoAcompanhamentoCard({
           tipoChave: negocio.pix_tipo_chave ?? "",
           nomeRecebedor: negocio.pix_nome_recebedor ?? negocio.nome,
           cidade: negocio.pix_cidade ?? "Vila Velha",
-          valor: pedido.valor_total,
+          valor: pedido.valor_sinal ?? pedido.valor_total,
           txid: pedido.codigo_pedido,
         }),
         erro: "",
@@ -257,7 +274,7 @@ export default function PedidoAcompanhamentoCard({
             tipoChave: negocio.pix_tipo_chave ?? "",
             nomeRecebedor: negocio.pix_nome_recebedor ?? negocio.nome,
             cidade: negocio.pix_cidade ?? "Vila Velha",
-            valor: pedido.valor_total,
+            valor: pedido.valor_sinal ?? pedido.valor_total,
             txid: pedido.codigo_pedido,
           })
         : null;
@@ -396,7 +413,11 @@ export default function PedidoAcompanhamentoCard({
 
         <section className="grid gap-3 rounded-2xl border border-[#F0E7DB] p-3 text-sm sm:grid-cols-2">
           <div>
-            <p className="text-xs font-semibold text-[#8A766A]">Entrega desejada</p>
+            <p className="text-xs font-semibold text-[#8A766A]">
+              {pedido.modalidade_recebimento === "Retirada"
+                ? "Retirada desejada"
+                : "Entrega desejada"}
+            </p>
             <p className="mt-1 font-semibold text-[#2C1810]">
               {formatarDataEntrega(pedido.data_entrega_desejada)}
             </p>
@@ -405,10 +426,23 @@ export default function PedidoAcompanhamentoCard({
             </p>
           </div>
           <div>
-            <p className="text-xs font-semibold text-[#8A766A]">Endereço de entrega</p>
-            <p className="mt-1 text-[#2C1810]">
-              {endereco || "Endereço não informado"}
+            <p className="text-xs font-semibold text-[#8A766A]">
+              {pedido.modalidade_recebimento === "Retirada"
+                ? "Modalidade"
+                : "Endereço de entrega"}
             </p>
+            <p className="mt-1 text-[#2C1810]">
+              {pedido.modalidade_recebimento === "Retirada"
+                ? "Retirada no local"
+                : endereco || "Endereço não informado"}
+            </p>
+            {pedido.modalidade_recebimento === "Entrega" &&
+              (pedido.valor_taxa_entrega ?? 0) > 0 && (
+                <p className="mt-1 text-xs text-[#765D50]">
+                  Taxa de entrega:{" "}
+                  {formatarPreco(pedido.valor_taxa_entrega ?? 0)}
+                </p>
+              )}
           </div>
         </section>
 
@@ -430,6 +464,30 @@ export default function PedidoAcompanhamentoCard({
               </strong>
             </p>
           )}
+          {pedido.percentual_sinal && (
+            <div className="mt-3 rounded-xl bg-[#FBF5E9] p-3 text-sm text-[#765D50]">
+              <p>
+                Sinal ({pedido.percentual_sinal}%):{" "}
+                <strong className="text-[#2C1810]">
+                  {formatarPreco(pedido.valor_sinal ?? pedido.valor_total)}
+                </strong>
+              </p>
+              {(pedido.valor_saldo ?? 0) > 0 && (
+                <p className="mt-1">
+                  Saldo:{" "}
+                  <strong className="text-[#2C1810]">
+                    {formatarPreco(pedido.valor_saldo ?? 0)}
+                  </strong>
+                  {pedido.status_pagamento_saldo
+                    ? ` · ${pedido.status_pagamento_saldo}`
+                    : ""}
+                  {pagamentoSaldo
+                    ? ` · ${pagamentoSaldo.descricao ?? pagamentoSaldo.metodo_pagamento}`
+                    : ""}
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         <section>
@@ -445,15 +503,7 @@ export default function PedidoAcompanhamentoCard({
                     {item.quantidade} × {item.produto_nome_snapshot} ·{" "}
                     {item.variacao_nome_snapshot}
                   </p>
-                  {item.opcao_escolhida && (
-                    <p className="mt-1 text-xs text-[#765D50]">
-                      Opção: {item.opcao_escolhida}
-                    </p>
-                  )}
-                  {item.detalhes_personalizacao?.length &&
-                  !item.detalhes_personalizacao.some(
-                    (detalhe) => "grupo" in detalhe,
-                  ) ? (
+                  {item.detalhes_personalizacao?.length ? (
                     <ul className="mt-1 space-y-0.5 text-xs text-[#765D50]">
                       {item.detalhes_personalizacao.map((detalhe, detalheIndice) => (
                         <li key={`${detalhe.opcao}-${detalheIndice}`}>
@@ -463,6 +513,10 @@ export default function PedidoAcompanhamentoCard({
                         </li>
                       ))}
                     </ul>
+                  ) : item.opcao_escolhida ? (
+                    <p className="mt-1 text-xs text-[#765D50]">
+                      Opção: {item.opcao_escolhida}
+                    </p>
                   ) : null}
                 </div>
                 <span className="shrink-0 font-semibold text-[#5C2D16]">
@@ -483,7 +537,7 @@ export default function PedidoAcompanhamentoCard({
               <PixQrCodeBox
                 pedidoId={pedido.id}
                 payloadPix={payloadPix.valor}
-                valor={pedido.valor_total}
+                valor={pedido.valor_sinal ?? pedido.valor_total}
                 onConfirmado={onAtualizar}
               />
             ) : (

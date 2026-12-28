@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import { useEffect } from "react";
+import { Minus, Plus, Trash2, X } from "lucide-react";
 import { useSacola } from "@/context/SacolaContext";
 
 const formatarPreco = (valor: number) =>
@@ -11,7 +11,13 @@ const formatarPreco = (valor: number) =>
     currency: "BRL",
   }).format(valor);
 
-export default function SacolaDrawer() {
+export default function SacolaDrawer({
+  aberta,
+  aoFechar,
+}: {
+  aberta: boolean;
+  aoFechar: () => void;
+}) {
   const {
     itens,
     totalItens,
@@ -20,48 +26,24 @@ export default function SacolaDrawer() {
     removerItem,
     limparSacola,
   } = useSacola();
-  const [aberta, setAberta] = useState(false);
 
   useEffect(() => {
     if (!aberta) return;
     function fecharComEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setAberta(false);
+      if (event.key === "Escape") aoFechar();
     }
     window.addEventListener("keydown", fecharComEscape);
     return () => window.removeEventListener("keydown", fecharComEscape);
-  }, [aberta]);
+  }, [aberta, aoFechar]);
 
-  if (totalItens === 0 && !aberta) return null;
+  if (!aberta) return null;
 
   return (
-    <>
-      {totalItens > 0 && (
-        <div className="sticky bottom-0 z-30 px-4 pb-4 pt-3">
-          <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#5C2D16] px-4 py-3 text-white shadow-[0_8px_28px_rgba(44,24,16,0.3)]">
-            <div>
-              <p className="text-xs text-white/75">
-                {totalItens} {totalItens === 1 ? "item" : "itens"}
-              </p>
-              <p className="font-bold">{formatarPreco(valorTotal)}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAberta(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#5C2D16] transition hover:bg-[#FBF5E9]"
-            >
-              <ShoppingBag size={17} aria-hidden="true" />
-              Ver sacola
-            </button>
-          </div>
-        </div>
-      )}
-
-      {aberta && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center">
+    <div className="fixed inset-0 z-50 flex items-end justify-center">
           <button
             type="button"
             aria-label="Fechar sacola"
-            onClick={() => setAberta(false)}
+            onClick={aoFechar}
             className="absolute inset-0 bg-[#2C1810]/55"
           />
           <section
@@ -90,7 +72,7 @@ export default function SacolaDrawer() {
                 <button
                   type="button"
                   aria-label="Fechar sacola"
-                  onClick={() => setAberta(false)}
+                  onClick={aoFechar}
                   className="rounded-full p-2 text-[#765D50] hover:bg-[#FBF5E9]"
                 >
                   <X size={20} />
@@ -182,7 +164,7 @@ export default function SacolaDrawer() {
             </div>
 
             {itens.length > 0 ? (
-              <div className="border-t border-[#F0E7DB] px-5 pb-5 pt-4">
+              <div className="border-t border-[#F0E7DB] px-5 pb-8 pt-4">
                 <div className="mb-4 flex items-center justify-between">
                   <span className="text-sm text-[#765D50]">Subtotal</span>
                   <span className="text-lg font-bold text-[#5C2D16]">
@@ -191,20 +173,18 @@ export default function SacolaDrawer() {
                 </div>
                 <Link
                   href="/checkout"
-                  onClick={() => setAberta(false)}
+                  onClick={aoFechar}
                   className="block rounded-xl bg-[#5C2D16] px-4 py-3.5 text-center font-semibold text-white transition hover:bg-[#744027]"
                 >
-                  Continuar para entrega
+                  Continuar para pagamento
                 </Link>
               </div>
             ) : (
-              <div className="px-5 pb-6 text-center text-sm text-[#765D50]">
+              <div className="px-5 pb-8 text-center text-sm text-[#765D50]">
                 Sua sacola está vazia.
               </div>
             )}
           </section>
-        </div>
-      )}
-    </>
+    </div>
   );
 }

@@ -165,7 +165,7 @@ export default function MeusPedidosVitrine({
   }
 
   return (
-    <main className="min-h-screen px-4 pb-10 pt-6">
+    <main className="min-h-screen px-4 pb-28 pt-6">
       <header className="mx-auto max-w-3xl">
         <Link
           href="/"

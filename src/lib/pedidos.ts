@@ -1,6 +1,13 @@
 import { gerarPayloadPix } from "@/lib/pix";
 import { supabase } from "@/lib/supabase";
-import type { ItemSacola, Negocio } from "@/types/vitrine";
+import type {
+  ItemSacola,
+  MetodoPagamentoSaldo,
+  ModalidadeRecebimento,
+  Negocio,
+  PercentualSinal,
+  StatusPagamentoSaldo,
+} from "@/types/vitrine";
 
 export type FormaPagamentoVitrine = "Pagar no app" | "Pagar na entrega";
 export type MetodoPagamentoVitrine =
@@ -26,6 +33,9 @@ export interface DadosPedidoVitrine {
   dataEntregaDesejada: string;
   horarioEntregaSugerido: string;
   observacoes: string;
+  modalidadeRecebimento: ModalidadeRecebimento;
+  percentualSinal: PercentualSinal;
+  metodoPagamentoSaldo: MetodoPagamentoSaldo | null;
   precisaTroco: boolean;
   trocoPara: number | null;
 }
@@ -34,6 +44,12 @@ export interface PedidoRegistrado {
   id: string;
   codigoPedido: string;
   valorTotal: number;
+  valorSinal: number;
+  valorSaldo: number;
+  valorTaxaEntrega: number;
+  percentualSinal: PercentualSinal;
+  modalidadeRecebimento: ModalidadeRecebimento;
+  metodoPagamentoSaldo: MetodoPagamentoSaldo | null;
   formaPagamento: FormaPagamentoVitrine;
   metodoPagamento: MetodoPagamentoVitrine;
   pixCopiaCola: string;
@@ -238,46 +254,106 @@ export async function registrarPedidoVitrine(
   if (!pagamentoValido(dados.formaPagamento, dados.metodoPagamento)) {
     throw new Error("A forma e o método de pagamento selecionados são incompatíveis.");
   }
+  if (
+    dados.modalidadeRecebimento === "Retirada" &&
+    dados.percentualSinal === 50 &&
+    !dados.metodoPagamentoSaldo
+  ) {
+    throw new Error("Selecione como deseja pagar o saldo na retirada.");
+  }
 
+  const valorTaxaEntrega =
+    dados.modalidadeRecebimento === "Entrega"
+      ? dados.negocio.taxa_entrega_padrao ?? 0
+      : 0;
+  if (!Number.isFinite(valorTaxaEntrega) || valorTaxaEntrega < 0) {
+    throw new Error("A taxa de entrega configurada é inválida.");
+  }
   const valorTotal = Number(
-    dados.itens
-      .reduce(
+    (
+      dados.itens.reduce(
         (soma, item) => soma + item.precoUnitario * item.quantidade,
         0,
-      )
-      .toFixed(2),
+      ) + valorTaxaEntrega
+    ).toFixed(2),
   );
+  const valorSinal =
+    dados.percentualSinal === 50
+      ? Number((valorTotal * 0.5).toFixed(2))
+      : valorTotal;
+  const valorSaldo = Number((valorTotal - valorSinal).toFixed(2));
+  const statusPagamentoSaldo: StatusPagamentoSaldo =
+    dados.percentualSinal === 100 ? "Não aplicável" : "Pendente";
   const precisaTroco =
-    dados.metodoPagamento === "Dinheiro na entrega" && dados.precisaTroco;
+    dados.metodoPagamentoSaldo === "Dinheiro na retirada" &&
+    dados.precisaTroco;
   const trocoPara = precisaTroco ? dados.trocoPara : null;
-  if (precisaTroco && (!trocoPara || trocoPara < valorTotal)) {
-    throw new Error("O valor para troco precisa ser igual ou maior que o pedido.");
+  if (precisaTroco && (!trocoPara || trocoPara < valorSaldo)) {
+    throw new Error("O valor para troco precisa ser igual ou maior que o saldo.");
   }
 
-  const endereco = formatarEnderecoPedido(dados.cliente);
-  const { data: clienteSalvo, error: erroCliente } = await supabase
-    .from("clientes")
-    .upsert(
-      {
-        negocio_id: dados.negocio.id,
-        telefone,
-        nome: dados.cliente.nome.trim(),
-        rua: dados.cliente.rua.trim(),
-        numero: dados.cliente.numero.trim(),
-        bairro: dados.cliente.bairro.trim(),
-        cidade: dados.cliente.cidade.trim(),
-        complemento: dados.cliente.complemento.trim() || null,
-        endereco_padrao: endereco,
-      },
-      { onConflict: "negocio_id,telefone" },
-    )
-    .select("id")
-    .single();
+  const endereco =
+    dados.modalidadeRecebimento === "Entrega"
+      ? formatarEnderecoPedido(dados.cliente)
+      : "";
+  const dadosCliente = {
+    negocio_id: dados.negocio.id,
+    telefone,
+    nome: dados.cliente.nome.trim(),
+    rua: dados.cliente.rua.trim(),
+    numero: dados.cliente.numero.trim(),
+    bairro: dados.cliente.bairro.trim(),
+    cidade: dados.cliente.cidade.trim(),
+    complemento: dados.cliente.complemento.trim() || null,
+    endereco_padrao: endereco,
+  };
+  let clienteSalvoId: string | null = null;
 
-  if (erroCliente) {
-    throw new Error(`Não foi possível salvar os dados do cliente: ${erroCliente.message}`);
+  if (dados.modalidadeRecebimento === "Retirada") {
+    const { data: clienteExistente, error: erroBuscaCliente } = await supabase
+      .from("clientes")
+      .select("id")
+      .eq("negocio_id", dados.negocio.id)
+      .eq("telefone", telefone)
+      .maybeSingle();
+    if (erroBuscaCliente) {
+      throw new Error(
+        `Não foi possível consultar o cadastro do cliente: ${erroBuscaCliente.message}`,
+      );
+    }
+
+    if (clienteExistente?.id) {
+      const { data: clienteAtualizado, error: erroAtualizacaoCliente } =
+        await supabase
+          .from("clientes")
+          .update({ nome: dados.cliente.nome.trim() })
+          .eq("id", clienteExistente.id)
+          .select("id")
+          .single();
+      if (erroAtualizacaoCliente) {
+        throw new Error(
+          `Não foi possível atualizar o cadastro do cliente: ${erroAtualizacaoCliente.message}`,
+        );
+      }
+      clienteSalvoId = clienteAtualizado?.id ?? null;
+    }
   }
-  if (!clienteSalvo?.id) {
+
+  if (!clienteSalvoId) {
+    const { data: clienteSalvo, error: erroCliente } = await supabase
+      .from("clientes")
+      .upsert(dadosCliente, { onConflict: "negocio_id,telefone" })
+      .select("id")
+      .single();
+    if (erroCliente) {
+      throw new Error(
+        `Não foi possível salvar os dados do cliente: ${erroCliente.message}`,
+      );
+    }
+    clienteSalvoId = clienteSalvo?.id ?? null;
+  }
+
+  if (!clienteSalvoId) {
     throw new Error("O Supabase não retornou o cadastro do cliente.");
   }
 
@@ -287,7 +363,7 @@ export async function registrarPedidoVitrine(
       : "Pendente";
   const trocoCalculado =
     precisaTroco && trocoPara !== null
-      ? Number((trocoPara - valorTotal).toFixed(2))
+      ? Number((trocoPara - valorSaldo).toFixed(2))
       : null;
 
   let pedidoCriado: { id: string; codigo_pedido: string } | null = null;
@@ -298,23 +374,20 @@ export async function registrarPedidoVitrine(
       dados.cliente.nome,
       telefone,
     );
-    pixCopiaCola =
-      dados.metodoPagamento === "Pix"
-        ? gerarPayloadPix({
-            chave: dados.negocio.pix_chave ?? "",
-            tipoChave: dados.negocio.pix_tipo_chave ?? "",
-            nomeRecebedor: dados.negocio.pix_nome_recebedor ?? dados.negocio.nome,
-            cidade: dados.negocio.pix_cidade ?? "Vila Velha",
-            valor: valorTotal,
-            txid: codigoPedido,
-          })
-        : "";
+    pixCopiaCola = gerarPayloadPix({
+      chave: dados.negocio.pix_chave ?? "",
+      tipoChave: dados.negocio.pix_tipo_chave ?? "",
+      nomeRecebedor: dados.negocio.pix_nome_recebedor ?? dados.negocio.nome,
+      cidade: dados.negocio.pix_cidade ?? "Vila Velha",
+      valor: valorSinal,
+      txid: codigoPedido,
+    });
     const { data, error } = await supabase
       .from("pedidos")
       .insert({
         negocio_id: dados.negocio.id,
         codigo_pedido: codigoPedido,
-        cliente_id: clienteSalvo.id,
+        cliente_id: clienteSalvoId,
         cliente_nome: dados.cliente.nome.trim(),
         cliente_telefone: telefone,
         status: "Novo",
@@ -322,12 +395,33 @@ export async function registrarPedidoVitrine(
         metodo_pagamento: dados.metodoPagamento,
         status_pagamento: statusPagamento,
         valor_total: valorTotal,
-        endereco_rua: dados.cliente.rua.trim(),
-        endereco_numero: dados.cliente.numero.trim(),
-        endereco_bairro: dados.cliente.bairro.trim(),
-        endereco_cidade: dados.cliente.cidade.trim(),
-        endereco_complemento: dados.cliente.complemento.trim() || null,
-        cliente_endereco: endereco,
+        modalidade_recebimento: dados.modalidadeRecebimento,
+        valor_taxa_entrega: valorTaxaEntrega,
+        percentual_sinal: dados.percentualSinal,
+        valor_sinal: valorSinal,
+        valor_saldo: valorSaldo,
+        status_pagamento_saldo: statusPagamentoSaldo,
+        endereco_rua:
+          dados.modalidadeRecebimento === "Entrega"
+            ? dados.cliente.rua.trim()
+            : null,
+        endereco_numero:
+          dados.modalidadeRecebimento === "Entrega"
+            ? dados.cliente.numero.trim()
+            : null,
+        endereco_bairro:
+          dados.modalidadeRecebimento === "Entrega"
+            ? dados.cliente.bairro.trim()
+            : null,
+        endereco_cidade:
+          dados.modalidadeRecebimento === "Entrega"
+            ? dados.cliente.cidade.trim()
+            : null,
+        endereco_complemento:
+          dados.modalidadeRecebimento === "Entrega"
+            ? dados.cliente.complemento.trim() || null
+            : null,
+        cliente_endereco: endereco || null,
         data_entrega_desejada: dados.dataEntregaDesejada,
         horario_entrega_sugerido: dados.horarioEntregaSugerido.trim(),
         observacoes: dados.observacoes.trim() || null,
@@ -388,16 +482,44 @@ export async function registrarPedidoVitrine(
 
   const { error: erroPagamento } = await supabase
     .from("pedido_pagamentos")
-    .insert({
-      negocio_id: dados.negocio.id,
-      pedido_id: pedidoCriado.id,
-      parcela_numero: 1,
-      descricao: "Pagamento integral",
-      forma_pagamento: dados.formaPagamento,
-      metodo_pagamento: dados.metodoPagamento,
-      valor: valorTotal,
-      status: statusPagamento,
-    });
+    .insert([
+      {
+        negocio_id: dados.negocio.id,
+        pedido_id: pedidoCriado.id,
+        parcela_numero: 1,
+        descricao:
+          dados.percentualSinal === 50 ? "Sinal (50%)" : "Pagamento integral",
+        forma_pagamento: dados.formaPagamento,
+        metodo_pagamento: dados.metodoPagamento,
+        valor: valorSinal,
+        status: statusPagamento,
+      },
+      ...(valorSaldo > 0
+        ? [
+            {
+              negocio_id: dados.negocio.id,
+              pedido_id: pedidoCriado.id,
+              parcela_numero: 2,
+              descricao:
+                dados.modalidadeRecebimento === "Entrega"
+                  ? "Saldo via Pix quando o pedido estiver pronto"
+                  : `Saldo na retirada — ${dados.metodoPagamentoSaldo ?? "Pix"}`,
+              forma_pagamento:
+                dados.modalidadeRecebimento === "Entrega"
+                  ? "Pagar no app"
+                  : "Pagar na entrega",
+              metodo_pagamento:
+                dados.modalidadeRecebimento === "Entrega"
+                  ? "Pix"
+                  : dados.metodoPagamentoSaldo === "Dinheiro na retirada"
+                    ? "Dinheiro na entrega"
+                    : dados.metodoPagamentoSaldo,
+              valor: valorSaldo,
+              status: "Pendente",
+            },
+          ]
+        : []),
+    ]);
 
   if (erroPagamento) {
     throw new Error(
@@ -409,6 +531,12 @@ export async function registrarPedidoVitrine(
     id: pedidoCriado.id,
     codigoPedido: pedidoCriado.codigo_pedido,
     valorTotal,
+    valorSinal,
+    valorSaldo,
+    valorTaxaEntrega,
+    percentualSinal: dados.percentualSinal,
+    modalidadeRecebimento: dados.modalidadeRecebimento,
+    metodoPagamentoSaldo: dados.metodoPagamentoSaldo,
     formaPagamento: dados.formaPagamento,
     metodoPagamento: dados.metodoPagamento,
     pixCopiaCola,

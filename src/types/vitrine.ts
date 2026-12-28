@@ -3,12 +3,30 @@ export interface Negocio {
   slug: string;
   nome: string;
   subtitulo: string | null;
+  banner_url?: string | null;
+  taxa_entrega_padrao?: number;
+  dias_semana_bloqueados?: number[];
+  datas_bloqueadas?: { inicio: string; fim: string; motivo?: string }[];
+  limites_diarios_categoria?: Record<string, number>;
   pix_chave: string | null;
   pix_tipo_chave: string | null;
   pix_nome_recebedor: string | null;
   pix_cidade: string | null;
   ativo: boolean;
 }
+
+export type ModalidadeRecebimento = "Entrega" | "Retirada";
+export type PercentualSinal = 50 | 100;
+export type StatusPagamentoSaldo =
+  | "Não aplicável"
+  | "Pendente"
+  | "Aguardando validação"
+  | "Pago";
+
+export type MetodoPagamentoSaldo =
+  | "Pix"
+  | "Dinheiro na retirada"
+  | "Cartão";
 
 export interface ProdutoVariacao {
   id: string;
