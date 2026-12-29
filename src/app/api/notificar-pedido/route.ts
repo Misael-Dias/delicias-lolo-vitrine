@@ -126,6 +126,11 @@ function formatarPreco(value: number) {
   }).format(value);
 }
 
+function formatarDataDesejada(value: string) {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : value;
+}
+
 function montarMensagemPedido(pedido: PedidoNotificacao) {
   const itens = pedido.itens
     .map((item) => {
@@ -142,7 +147,7 @@ function montarMensagemPedido(pedido: PedidoNotificacao) {
     `📞 <b>Telefone:</b> ${escaparHtml(pedido.cliente_telefone)}`,
     `🚚 <b>Recebimento:</b> ${escaparHtml(pedido.modalidade_recebimento)}`,
     `📍 <b>Endereço:</b> ${escaparHtml(pedido.cliente_endereco ?? "Retirada no local")}`,
-    `📅 <b>Data desejada:</b> ${escaparHtml(pedido.data_entrega_desejada)}`,
+    `📅 <b>Data desejada:</b> ${escaparHtml(formatarDataDesejada(pedido.data_entrega_desejada))}`,
     ...(pedido.horario_entrega_desejado
       ? [`🕒 <b>Horário desejado:</b> ${escaparHtml(pedido.horario_entrega_desejado)}`]
       : []),
