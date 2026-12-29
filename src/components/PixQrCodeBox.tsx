@@ -10,6 +10,9 @@ interface PixQrCodeBoxProps {
   pedidoId: string;
   payloadPix: string;
   valor: number;
+  codigoPedido: string;
+  clienteNome: string;
+  descricaoPagamento: string;
   onConfirmado?: () => void;
 }
 
@@ -23,6 +26,9 @@ export default function PixQrCodeBox({
   pedidoId,
   payloadPix,
   valor,
+  codigoPedido,
+  clienteNome,
+  descricaoPagamento,
   onConfirmado,
 }: PixQrCodeBoxProps) {
   const [copiado, setCopiado] = useState(false);
@@ -47,6 +53,21 @@ export default function PixQrCodeBox({
     setErro("");
     try {
       await confirmarPixPeloCliente(pedidoId);
+      try {
+        void fetch("/api/notificar-pedido", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tipo_notificacao: "pagamento_informado",
+            codigo_pedido: codigoPedido,
+            cliente_nome: clienteNome,
+            descricao_pagamento: descricaoPagamento,
+            valor_informado: valor,
+          }),
+        }).catch(() => {});
+      } catch {
+        // A notificação não deve impedir a confirmação do pagamento.
+      }
       setConfirmado(true);
       onConfirmado?.();
     } catch (error) {

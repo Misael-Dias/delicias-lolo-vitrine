@@ -42,6 +42,7 @@ interface PagamentoPedidoAcompanhamento {
 export interface PedidoAcompanhamento {
   id: string;
   codigo_pedido: string;
+  cliente_nome: string;
   criado_em: string;
   data_entrega_desejada: string;
   horario_entrega_sugerido: string;
@@ -210,6 +211,9 @@ export default function PedidoAcompanhamentoCard({
 
   const statusPagamento =
     pedido.status_pagamento ?? pedido.pedido_pagamentos?.[0]?.status ?? null;
+  const pagamentoInicial = pedido.pedido_pagamentos?.find(
+    (pagamento) => pagamento.parcela_numero === 1,
+  );
   const pagamentoSaldo = pedido.pedido_pagamentos?.find(
     (pagamento) => pagamento.parcela_numero === 2,
   );
@@ -538,6 +542,16 @@ export default function PedidoAcompanhamentoCard({
                 pedidoId={pedido.id}
                 payloadPix={payloadPix.valor}
                 valor={pedido.valor_sinal ?? pedido.valor_total}
+                codigoPedido={pedido.codigo_pedido}
+                clienteNome={pedido.cliente_nome}
+                descricaoPagamento={
+                  pagamentoInicial?.descricao ??
+                  (pedido.percentual_sinal === 100
+                    ? "Pagamento integral"
+                    : pedido.percentual_sinal
+                      ? `Sinal (${pedido.percentual_sinal}%)`
+                      : "Pagamento Pix")
+                }
                 onConfirmado={onAtualizar}
               />
             ) : (

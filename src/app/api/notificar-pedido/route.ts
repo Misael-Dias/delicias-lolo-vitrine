@@ -6,12 +6,14 @@ interface ItemPedidoNotificacao {
 }
 
 interface PedidoNotificacao {
+  tipo_notificacao?: "novo_pedido";
   codigo_pedido: string;
   cliente_nome: string;
   cliente_telefone: string;
   modalidade_recebimento: "Entrega" | "Retirada";
   cliente_endereco: string | null;
   data_entrega_desejada: string;
+  horario_entrega_desejado?: string | null;
   itens: ItemPedidoNotificacao[];
   valor_total: number;
   valor_taxa_entrega: number;
@@ -20,6 +22,16 @@ interface PedidoNotificacao {
   valor_saldo: number;
   observacoes: string | null;
 }
+
+interface PagamentoInformadoNotificacao {
+  tipo_notificacao: "pagamento_informado";
+  codigo_pedido: string;
+  cliente_nome: string;
+  descricao_pagamento: string;
+  valor_informado: number;
+}
+
+type NotificacaoPedido = PedidoNotificacao | PagamentoInformadoNotificacao;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -42,6 +54,8 @@ function isItemPedidoNotificacao(
 function isPedidoNotificacao(value: unknown): value is PedidoNotificacao {
   if (!isRecord(value)) return false;
   return (
+    (value.tipo_notificacao === undefined ||
+      value.tipo_notificacao === "novo_pedido") &&
     typeof value.codigo_pedido === "string" &&
     typeof value.cliente_nome === "string" &&
     typeof value.cliente_telefone === "string" &&
@@ -50,6 +64,9 @@ function isPedidoNotificacao(value: unknown): value is PedidoNotificacao {
     (typeof value.cliente_endereco === "string" ||
       value.cliente_endereco === null) &&
     typeof value.data_entrega_desejada === "string" &&
+    (value.horario_entrega_desejado === undefined ||
+      typeof value.horario_entrega_desejado === "string" ||
+      value.horario_entrega_desejado === null) &&
     Array.isArray(value.itens) &&
     value.itens.every(isItemPedidoNotificacao) &&
     typeof value.valor_total === "number" &&
@@ -62,6 +79,26 @@ function isPedidoNotificacao(value: unknown): value is PedidoNotificacao {
     typeof value.valor_saldo === "number" &&
     Number.isFinite(value.valor_saldo) &&
     (typeof value.observacoes === "string" || value.observacoes === null)
+  );
+}
+
+function isPagamentoInformadoNotificacao(
+  value: unknown,
+): value is PagamentoInformadoNotificacao {
+  return (
+    isRecord(value) &&
+    value.tipo_notificacao === "pagamento_informado" &&
+    typeof value.codigo_pedido === "string" &&
+    typeof value.cliente_nome === "string" &&
+    typeof value.descricao_pagamento === "string" &&
+    typeof value.valor_informado === "number" &&
+    Number.isFinite(value.valor_informado)
+  );
+}
+
+function isNotificacaoPedido(value: unknown): value is NotificacaoPedido {
+  return (
+    isPedidoNotificacao(value) || isPagamentoInformadoNotificacao(value)
   );
 }
 
@@ -89,7 +126,7 @@ function formatarPreco(value: number) {
   }).format(value);
 }
 
-function montarMensagem(pedido: PedidoNotificacao) {
+function montarMensagemPedido(pedido: PedidoNotificacao) {
   const itens = pedido.itens
     .map((item) => {
       const personalizacao = item.sabor_recheio
@@ -106,12 +143,25 @@ function montarMensagem(pedido: PedidoNotificacao) {
     `🚚 <b>Recebimento:</b> ${escaparHtml(pedido.modalidade_recebimento)}`,
     `📍 <b>Endereço:</b> ${escaparHtml(pedido.cliente_endereco ?? "Retirada no local")}`,
     `📅 <b>Data desejada:</b> ${escaparHtml(pedido.data_entrega_desejada)}`,
+    ...(pedido.horario_entrega_desejado
+      ? [`🕒 <b>Horário desejado:</b> ${escaparHtml(pedido.horario_entrega_desejado)}`]
+      : []),
     `🧾 <b>Itens:</b>\n${itens}`,
     `💰 <b>Total:</b> ${formatarPreco(pedido.valor_total)}`,
     `🛵 <b>Taxa de entrega:</b> ${formatarPreco(pedido.valor_taxa_entrega)}`,
     `💳 <b>Sinal (${pedido.percentual_sinal}%):</b> ${formatarPreco(pedido.valor_sinal)}`,
     `💵 <b>Saldo:</b> ${formatarPreco(pedido.valor_saldo)}`,
     `📝 <b>Observações:</b> ${escaparHtml(pedido.observacoes ?? "Nenhuma")}`,
+  ].join("\n");
+}
+
+function montarMensagemPagamento(pagamento: PagamentoInformadoNotificacao) {
+  return [
+    "💰 <b>Pagamento informado — Validar!</b>",
+    `📦 Pedido: ${escaparHtml(pagamento.codigo_pedido)}`,
+    `👤 Cliente: ${escaparHtml(pagamento.cliente_nome)}`,
+    `💵 Tipo: ${escaparHtml(pagamento.descricao_pagamento)} (${formatarPreco(pagamento.valor_informado)})`,
+    "Acesse o Painel Admin para confirmar.",
   ].join("\n");
 }
 
@@ -128,9 +178,13 @@ export async function POST(request: Request) {
 
   try {
     const payload: unknown = await request.json();
-    if (!isPedidoNotificacao(payload)) {
+    if (!isNotificacaoPedido(payload)) {
       throw new Error("Dados do pedido inválidos para notificação.");
     }
+    const mensagem =
+      payload.tipo_notificacao === "pagamento_informado"
+        ? montarMensagemPagamento(payload)
+        : montarMensagemPedido(payload);
 
     const response = await fetch(
       `https://api.telegram.org/bot${token}/sendMessage`,
@@ -139,7 +193,7 @@ export async function POST(request: Request) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chat_id: chatId,
-          text: montarMensagem(payload),
+          text: mensagem,
           parse_mode: "HTML",
         }),
       },

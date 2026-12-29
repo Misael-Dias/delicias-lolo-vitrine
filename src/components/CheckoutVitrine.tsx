@@ -363,6 +363,7 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
             cliente_endereco:
               modalidade === "Entrega" ? formatarEnderecoPedido(dados) : null,
             data_entrega_desejada: dados.dataEntrega,
+            horario_entrega_desejado: dados.horarioEntrega,
             itens: itens.map((item) => ({
               produto: item.produto.nome,
               variacao: item.variacao.nome,
@@ -440,6 +441,13 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
               pedidoId={pedido.id}
               payloadPix={pedido.pixCopiaCola}
               valor={pedido.valorSinal}
+              codigoPedido={pedido.codigoPedido}
+              clienteNome={dados.nome}
+              descricaoPagamento={
+                pedido.percentualSinal === 100
+                  ? "Pagamento integral"
+                  : `Sinal (${pedido.percentualSinal}%)`
+              }
             />
           </div>
         )}
