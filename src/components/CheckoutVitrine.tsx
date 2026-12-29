@@ -12,6 +12,7 @@ import {
 import PixQrCodeBox from "@/components/PixQrCodeBox";
 import { useSacola } from "@/context/SacolaContext";
 import {
+  formatarEnderecoPedido,
   normalizarTelefone,
   registrarPedidoVitrine,
   type PedidoRegistrado,
@@ -349,6 +350,44 @@ export default function CheckoutVitrine({ negocio }: { negocio: Negocio }) {
         precisaTroco: trocoAtivo,
         trocoPara: valorTroco,
       });
+
+      try {
+        void fetch("/api/notificar-pedido", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            codigo_pedido: pedidoCriado.codigoPedido,
+            cliente_nome: dados.nome,
+            cliente_telefone: normalizarTelefone(dados.telefone),
+            modalidade_recebimento: modalidade,
+            cliente_endereco:
+              modalidade === "Entrega" ? formatarEnderecoPedido(dados) : null,
+            data_entrega_desejada: dados.dataEntrega,
+            itens: itens.map((item) => ({
+              produto: item.produto.nome,
+              variacao: item.variacao.nome,
+              sabor_recheio: item.detalhesPersonalizacao?.length
+                ? item.detalhesPersonalizacao
+                    .map((detalhe) =>
+                      "quantidade" in detalhe
+                        ? `${detalhe.opcao}: ${detalhe.quantidade} un.`
+                        : `${detalhe.grupo}: ${detalhe.opcao}`,
+                    )
+                    .join(", ")
+                : item.opcaoEscolhida,
+              quantidade: item.quantidade,
+            })),
+            valor_total: pedidoCriado.valorTotal,
+            valor_taxa_entrega: pedidoCriado.valorTaxaEntrega,
+            percentual_sinal: pedidoCriado.percentualSinal,
+            valor_sinal: pedidoCriado.valorSinal,
+            valor_saldo: pedidoCriado.valorSaldo,
+            observacoes: dados.observacoes.trim() || null,
+          }),
+        }).catch(() => {});
+      } catch {
+        // A notificação não deve impedir a confirmação do pedido.
+      }
 
       setPedido(pedidoCriado);
       limparSacola();
