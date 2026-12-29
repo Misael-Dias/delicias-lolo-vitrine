@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron-resumo-diario?periodo=hoje",
+      "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron-resumo-diario?periodo=amanha",
+      "schedule": "0 21 * * *"
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+import { enviarMensagemTelegram } from "@/lib/telegramPedidos";
+
 interface ItemPedidoNotificacao {
   produto: string;
   variacao: string;
@@ -191,26 +193,7 @@ export async function POST(request: Request) {
         ? montarMensagemPagamento(payload)
         : montarMensagemPedido(payload);
 
-    const response = await fetch(
-      `https://api.telegram.org/bot${token}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: mensagem,
-          parse_mode: "HTML",
-        }),
-      },
-    );
-    if (!response.ok) {
-      throw new Error(`Telegram retornou HTTP ${response.status}.`);
-    }
-
-    const result: unknown = await response.json();
-    if (!isRecord(result) || result.ok !== true) {
-      throw new Error("Telegram não confirmou o envio da notificação.");
-    }
+    await enviarMensagemTelegram(chatId, mensagem);
 
     return Response.json({ ok: true });
   } catch (error) {
